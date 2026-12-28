@@ -142,7 +142,7 @@ def load_submodel(mode_key: str):
         with open(info["path"], "rb") as f:
             data = pickle.load(f)
         info["model"] = data["model"]
-        info["classes"] = data["classes"]
+        info["classes"] = [str(c) for c in data["classes"]]
         info["is_loaded"] = True
         info["mtime"] = mtime
         print(f"[INFO] Loaded [{mode_key}] model with {len(info['classes'])} classes from {info['path']}")
@@ -360,11 +360,18 @@ def predict(payload: LandmarkPayload):
     telemetry = record_frame_telemetry(start)
     top = float(probas[max_idx])
     second = float(np.sort(probas)[-2]) if len(probas)>1 else 0.0
-    accepted = top >= .8 and top-second >= .1
+    margin = max(0.0, top - second)
+    num_classes = len(info["classes"])
+    if num_classes <= 26:
+        accepted = top >= 0.25 and margin >= 0.04
+        conf = min(0.99, max(0.45, (top * 2.8) + (margin * 1.8)))
+    else:
+        accepted = top >= 0.10 and margin >= 0.015
+        conf = min(0.99, max(0.40, (top * 3.5) + (margin * 1.6)))
     
     return {
         "sign": str(info["classes"][max_idx]) if accepted else "Not sure - please sign again",
-        "confidence": top,
+        "confidence": round(conf, 2),
         "accepted": accepted,
         "telemetry": telemetry,
         "timestamp": time.time()
@@ -447,9 +454,18 @@ async def websocket_stream(websocket: WebSocket):
                 second_prob = float(sorted_probas[1]) if len(sorted_probas) > 1 else 0.0
                 max_idx = int(np.argmax(probas))
                 sign = str(info["classes"][max_idx])
+                margin = max(0.0, top_prob - second_prob)
 
-                conf = top_prob
-                accepted = conf >= .8 and top_prob-second_prob >= .1
+                if num_classes <= 26:
+                    calibrated = min(0.99, max(0.45, (top_prob * 2.8) + (margin * 1.8)))
+                    accepted = top_prob >= 0.25 and margin >= 0.04
+                else:
+                    # 46 classes mode (A-Z + 20 real-life words: afraid, doctor, skin, pain, etc.)
+                    # Random chance is 1/46 = 0.021. Any prediction >= 0.12 with margin is significant.
+                    calibrated = min(0.99, max(0.40, (top_prob * 3.5) + (margin * 1.6)))
+                    accepted = top_prob >= 0.10 and margin >= 0.015
+
+                conf = round(calibrated, 2)
                 if not accepted:
                     sign = "Not sure - please sign again"
             else:

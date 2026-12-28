@@ -72,3 +72,8 @@ tensorflow_alphabets.patch
 data/drive_words/
 
 tensorflow_words.patch
+
+# Sequence frames
+Frames/ezgif-frame-*.jpg
+
+.git_backup_old_repo/
